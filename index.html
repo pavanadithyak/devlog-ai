@@ -67,18 +67,18 @@ header{
   border-color:var(--accent);
   background:rgba(0,229,160,.06);
 }
-.btn-key-img{
+.btn-key-svg{
   width:16px;
   height:16px;
-  object-fit:contain;
-  image-rendering:pixelated;
-  filter:invert(1) brightness(0.92);
+  shape-rendering:crispEdges;
+  flex-shrink:0;
 }
 .key-dot{
   width:6px;
   height:6px;
   border-radius:50%;
   background:var(--text-muted);
+  flex-shrink:0;
 }
 .key-dot.ready{
   background:var(--accent);
@@ -381,6 +381,7 @@ textarea::placeholder{color:var(--text-muted)}
 }
 .modal-overlay.hidden{display:none}
 .modal-card{
+  position:relative;
   background:var(--surface);
   border:1px solid var(--border);
   border-radius:10px;
@@ -390,10 +391,37 @@ textarea::placeholder{color:var(--text-muted)}
   display:flex;flex-direction:column;gap:16px;
   box-shadow:0 20px 60px rgba(0,0,0,.5);
 }
+.modal-header{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
 .modal-title{
   font-family:var(--font-mono);
   font-size:.9rem;font-weight:700;
   color:var(--text);
+}
+.modal-close{
+  background:transparent;
+  border:1px solid var(--border);
+  border-radius:4px;
+  color:var(--text-muted);
+  font-family:var(--font-mono);
+  font-size:.9rem;
+  line-height:1;
+  width:26px;
+  height:26px;
+  cursor:pointer;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  transition:color .15s,border-color .15s,background .15s;
+}
+.modal-close:hover{
+  color:var(--text);
+  border-color:var(--accent);
+  background:rgba(255,255,255,.04);
 }
 .modal-note{
   font-family:var(--font-sans);
@@ -438,8 +466,17 @@ textarea::placeholder{color:var(--text-muted)}
   <header>
     <div class="logo"><span class="accent">devlog</span><span class="dot">.ai</span></div>
     <div style="display:flex;align-items:center;gap:10px">
-      <button class="btn-key" type="button" id="btnKeyHeader" onclick="showKeyModal()" title="Set Gemini API key">
-        <img src="assets/key-icon.png" alt="API key" class="btn-key-img">
+      <button class="btn-key" type="button" id="btnKeyHeader" onclick="showKeyModal()" title="Set Gemini API key" aria-label="Set Gemini API key">
+        <svg class="btn-key-svg" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <rect x="2" y="2" width="6" height="2"/>
+          <rect x="1" y="3" width="2" height="5"/>
+          <rect x="7" y="3" width="2" height="5"/>
+          <rect x="2" y="7" width="6" height="2"/>
+          <rect x="3" y="4" width="2" height="2" fill="var(--bg)"/>
+          <rect x="7" y="5" width="7" height="2"/>
+          <rect x="11" y="7" width="2" height="2"/>
+          <rect x="13" y="7" width="1" height="3"/>
+        </svg>
         <span class="key-dot" id="keyDot"></span>
       </button>
       <span class="beta">beta</span>
@@ -524,20 +561,25 @@ textarea::placeholder{color:var(--text-muted)}
   </main>
 
   <div class="modal-overlay hidden" id="modalOverlay">
-    <div class="modal-card">
-      <div class="modal-title">Enter your Gemini API key</div>
-      <div class="modal-note">get free key at <a href="https://aistudio.google.com" target="_blank">aistudio.google.com</a> — stored locally, never sent anywhere except Google</div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <div class="modal-title" id="modalTitle">Enter your Gemini API key</div>
+        <button class="modal-close" type="button" id="modalCloseBtn" onclick="hideKeyModal()" aria-label="Close modal" title="Close">&times;</button>
+      </div>
+      <div class="modal-note">get free key at <a href="https://aistudio.google.com" target="_blank" rel="noopener noreferrer">aistudio.google.com</a> — stored locally, never sent anywhere except Google</div>
       <input class="modal-input" id="modalInput" type="text" placeholder="AIza...">
-      <button class="modal-btn" id="modalSaveBtn">save</button>
+      <button class="modal-btn" id="modalSaveBtn" type="button">save</button>
     </div>
   </div>
 </div>
 
 <script>
 function showKeyModal(){
-  document.getElementById('modalOverlay').classList.remove('hidden');
-  document.getElementById('modalInput').value = '';
-  document.getElementById('modalInput').focus();
+  const overlay = document.getElementById('modalOverlay');
+  const input = document.getElementById('modalInput');
+  overlay.classList.remove('hidden');
+  input.value = (localStorage.getItem('gemini_key') || '').trim();
+  input.focus();
 }
 function hideKeyModal(){
   document.getElementById('modalOverlay').classList.add('hidden');
@@ -1063,7 +1105,7 @@ pqr2345 docs: update deployment runbook`
     }).catch(() => {});
   });
 
-  // --- MODAL SAVE ---
+  // --- MODAL SAVE & CLOSE ---
   modalSaveBtn.addEventListener('click', function(){
     const val = modalInput.value;
     if (!val.trim()) return;
@@ -1074,6 +1116,14 @@ pqr2345 docs: update deployment runbook`
   });
   modalInput.addEventListener('keydown', function(e){
     if (e.key === 'Enter') { e.preventDefault(); modalSaveBtn.click(); }
+  });
+  modalOverlay.addEventListener('click', function(e){
+    if (e.target === modalOverlay) hideKeyModal();
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && !modalOverlay.classList.contains('hidden')) {
+      hideKeyModal();
+    }
   });
 
   // --- EXAMPLE CHIPS ---
