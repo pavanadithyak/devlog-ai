@@ -83,6 +83,16 @@ header{
 .key-dot.ready{
   background:var(--accent);
 }
+.beta{
+  font-family:var(--font-mono);
+  font-size:0.6rem;
+  color:var(--accent);
+  border:1px solid var(--accent);
+  border-radius:4px;
+  padding:2px 6px;
+  letter-spacing:0.5px;
+  text-transform:uppercase;
+}
 
 /* MAIN GRID */
 main{
@@ -200,6 +210,40 @@ textarea::placeholder{color:var(--text-muted)}
   cursor:pointer;transition:all .15s;
 }
 .chip:hover{border-color:#0091ff;color:var(--text)}
+
+/* REACT AGENT TRACE & BADGE */
+.agent-badge{
+  font-family:var(--font-mono);
+  font-size:.64rem;
+  padding:4px 8px;
+  border-radius:4px;
+  border:1px solid var(--border);
+  background:var(--surface);
+  color:var(--text-muted);
+  margin-left:auto;
+}
+.agent-badge.ready{
+  border-color:var(--accent);
+  color:var(--accent);
+}
+.react-trace{
+  background:#0a0c0e;
+  border:1px dashed var(--border);
+  border-radius:6px;
+  padding:10px 12px;
+  font-family:var(--font-mono);
+  font-size:.68rem;
+  color:var(--text-muted);
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  max-height:150px;
+  overflow-y:auto;
+  flex-shrink:0;
+}
+.react-trace.hidden{display:none}
+.trace-step{line-height:1.45;word-break:break-word}
+.trace-step strong{color:var(--accent)}
 
 /* BOTTOM BAR */
 .bottom-bar{
@@ -409,6 +453,7 @@ textarea::placeholder{color:var(--text-muted)}
         <button class="tab" data-mode="error_log" role="tab">Error Log</button>
         <button class="tab" data-mode="commit_msg" role="tab">Commit Msgs</button>
         <button class="tab" data-mode="pr_desc" role="tab">PR Description</button>
+        <button class="tab" data-mode="react_agent" role="tab">&#9889; ReAct Agent</button>
       </div>
 
       <div class="examples-row">
@@ -416,6 +461,7 @@ textarea::placeholder{color:var(--text-muted)}
         <button class="chip" data-example="diff">git diff &rarr;</button>
         <button class="chip" data-example="error">error log &rarr;</button>
         <button class="chip" data-example="commits">commits &rarr;</button>
+        <span class="agent-badge" id="agentStatusBadge">agent: locked (add key)</span>
       </div>
 
       <div class="textarea-wrap">
@@ -454,6 +500,7 @@ textarea::placeholder{color:var(--text-muted)}
     <!-- RIGHT PANEL -->
     <section class="panel panel-right">
       <div class="output-wrap">
+        <div class="react-trace hidden" id="reactTrace"></div>
         <div class="output-box" id="outputBox">
           <div class="output-empty" id="outputEmpty">
             <div class="icon">&#8983;</div>
@@ -500,6 +547,7 @@ function syncKeyDot(){
   const dot = document.getElementById('keyDot');
   const hasKey = Boolean((localStorage.getItem('gemini_key') || '').trim());
   if (dot) dot.classList.toggle('ready', hasKey);
+  window.dispatchEvent(new CustomEvent('devlog:key-sync', { detail: { hasKey } }));
 }
 (function(){
   // DOM refs
@@ -521,12 +569,15 @@ function syncKeyDot(){
   const modalOverlay = document.getElementById('modalOverlay');
   const modalInput = document.getElementById('modalInput');
   const modalSaveBtn = document.getElementById('modalSaveBtn');
+  const agentStatusBadge = document.getElementById('agentStatusBadge');
+  const reactTrace = document.getElementById('reactTrace');
 
   const placeholders = {
     git_diff: 'Paste your git diff here...',
     error_log: 'Paste your error log or stack trace here...',
     commit_msg: 'Paste your commit messages here...',
-    pr_desc: 'Paste your PR description here...'
+    pr_desc: 'Paste your PR description here...',
+    react_agent: 'Ask the ReAct agent to analyze your diff/logs, audit risks, or check past devlogs...'
   };
 
   let lastInput = '';
@@ -534,7 +585,40 @@ function syncKeyDot(){
   let isGenerating = false;
   let charCountStreamed = 0;
 
-  function getApiKey(){ return localStorage.getItem('gemini_key'); }
+  function getApiKey(){ return (localStorage.getItem('gemini_key') || '').trim(); }
+
+  function syncAgentBadge(){
+    const hasKey = Boolean(getApiKey());
+    if (!agentStatusBadge) return;
+    agentStatusBadge.textContent = hasKey ? 'agent: ready' : 'agent: locked (add key)';
+    agentStatusBadge.classList.toggle('ready', hasKey);
+  }
+  window.addEventListener('devlog:key-sync', syncAgentBadge);
+
+  function appendTrace(label, detail){
+    if (!reactTrace) return;
+    reactTrace.classList.remove('hidden');
+    const row = document.createElement('div');
+    row.className = 'trace-step';
+    const safe = String(detail).replace(/</g, '&lt;');
+    row.innerHTML = `<strong>[${label}]</strong> ${safe}`;
+    reactTrace.appendChild(row);
+    reactTrace.scrollTop = reactTrace.scrollHeight;
+  }
+
+  function saveToDevlogHistory(mode, inputSnippet, outputText){
+    if (!outputText || outputText.startsWith('Error:') || outputText.startsWith('Agent Error:')) return;
+    try {
+      const history = JSON.parse(localStorage.getItem('devlog_history') || '[]');
+      history.push({
+        timestamp: new Date().toISOString(),
+        mode,
+        inputSnippet: inputSnippet.slice(0, 200),
+        outputText: outputText.slice(0, 1200)
+      });
+      localStorage.setItem('devlog_history', JSON.stringify(history.slice(-25)));
+    } catch (_) {}
+  }
 
   const PROMPTS = {
     git_diff: {
@@ -611,12 +695,70 @@ mno7890 fix: memory leak in event processor
 pqr2345 docs: update deployment runbook`
   };
 
+  // --- REACT TOOLS ---
+  const AGENT_TOOLS = {
+    get_input_stats() {
+      const lines = textarea.value.split('\n');
+      const added = lines.filter(l => l.startsWith('+') && !l.startsWith('+++')).length;
+      const removed = lines.filter(l => l.startsWith('-') && !l.startsWith('---')).length;
+      const files = lines
+        .filter(l => l.startsWith('diff --git') || l.includes('File "'))
+        .slice(0, 10);
+      return { total_lines: lines.length, added_lines: added, removed_lines: removed, matched_files: files };
+    },
+    scan_sensitive_patterns() {
+      const text = textarea.value;
+      const findings = [];
+      if (/AIza[0-9A-Za-z\-_]{20,}/.test(text)) findings.push('Possible Google API key');
+      if (/(SECRET_KEY|API_KEY|PASSWORD|TOKEN)\s*=\s*['"][^'"]+['"]/i.test(text)) {
+        findings.push('Hardcoded secret assignment');
+      }
+      return { issues_found: findings.length, findings };
+    },
+    search_past_devlogs({ keyword = '' }) {
+      const history = JSON.parse(localStorage.getItem('devlog_history') || '[]');
+      const q = String(keyword || '').toLowerCase();
+      const matches = history.filter(item =>
+        !q ||
+        (item.inputSnippet || '').toLowerCase().includes(q) ||
+        (item.outputText || '').toLowerCase().includes(q)
+      );
+      return { total_saved: history.length, matches: matches.slice(-5) };
+    }
+  };
+
+  const AGENT_TOOL_DECLARATIONS = [
+    {
+      name: 'get_input_stats',
+      description: 'Inspect the current textarea input to count added/removed lines and referenced file paths.',
+      parameters: { type: 'OBJECT', properties: {} }
+    },
+    {
+      name: 'scan_sensitive_patterns',
+      description: 'Scan current input text for hardcoded API keys, tokens, or secrets.',
+      parameters: { type: 'OBJECT', properties: {} }
+    },
+    {
+      name: 'search_past_devlogs',
+      description: 'Search past generated devlog summaries saved in browser localStorage.',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          keyword: { type: 'STRING', description: 'Optional keyword to filter past entries' }
+        }
+      }
+    }
+  ];
+
   // --- TABS ---
   tabs.forEach(tab => {
     tab.addEventListener('click', function(){
       tabs.forEach(t => t.classList.remove('active'));
       this.classList.add('active');
-      textarea.placeholder = placeholders[this.dataset.mode] || placeholders.diff;
+      textarea.placeholder = placeholders[this.dataset.mode] || placeholders.git_diff;
+      if (this.dataset.mode !== 'react_agent' && reactTrace) {
+        reactTrace.classList.add('hidden');
+      }
     });
   });
 
@@ -674,7 +816,7 @@ pqr2345 docs: update deployment runbook`
   }
 
   // --- CALL GEMINI STREAMING ---
-  async function callGemini(userInput, systemPrompt){
+  async function callGemini(userInput, systemPrompt, activeMode){
     const key = getApiKey();
     if (!key) {
       inlineError.textContent = 'add your API key first';
@@ -682,7 +824,7 @@ pqr2345 docs: update deployment runbook`
       return;
     }
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse&key=${key}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
     const body = {
       system_instruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: 'user', parts: [{ text: userInput }] }],
@@ -744,6 +886,7 @@ pqr2345 docs: update deployment runbook`
         }
       }
 
+      saveToDevlogHistory(activeMode, userInput, outputContent.textContent);
       setStatus('done', 'done \u00b7 ' + charCountStreamed + ' chars');
       showActions(true);
     } catch (err) {
@@ -764,6 +907,96 @@ pqr2345 docs: update deployment runbook`
     }
   }
 
+  // --- REACT AGENT LOOP ---
+  async function runReActAgent(userInput){
+    const key = getApiKey();
+    if (!key) {
+      inlineError.textContent = 'add your API key first';
+      showKeyModal();
+      return;
+    }
+
+    const format = document.getElementById('formatSelect').value;
+    const audience = document.getElementById('audienceSelect').value;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+
+    const systemInstruction =
+      `You are a ReAct engineering agent inside devlog.ai. ` +
+      `Use your tools (get_input_stats, scan_sensitive_patterns, search_past_devlogs) to inspect the user's input and context ` +
+      `before writing the final ${format} tailored for a ${audience} audience. ` +
+      `Ground every claim in the input or tool observations.`;
+
+    const contents = [{ role: 'user', parts: [{ text: userInput }] }];
+
+    isGenerating = true;
+    btnGenerate.disabled = true;
+    if (reactTrace) {
+      reactTrace.innerHTML = '';
+      reactTrace.classList.remove('hidden');
+    }
+    showOutput('');
+    showActions(false);
+    setStatus('generating');
+    appendTrace('Goal', `Generate ${format} (${audience}) via ReAct loop`);
+
+    try {
+      for (let step = 1; step <= 5; step++) {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            tools: [{ functionDeclarations: AGENT_TOOL_DECLARATIONS }]
+          })
+        });
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody.error?.message || `HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        const parts = data.candidates?.[0]?.content?.parts || [];
+        if (!parts.length) throw new Error('Empty response from Gemini');
+
+        contents.push({ role: 'model', parts });
+
+        const fnPart = parts.find(p => p.functionCall);
+        if (!fnPart) {
+          const finalText = parts.map(p => p.text || '').join('\n').trim();
+          appendTrace('Final', `Completed in ${step} step(s)`);
+          showOutput(finalText);
+          saveToDevlogHistory('react_agent', userInput, finalText);
+          setStatus('done', `agent done \u00b7 ${finalText.length} chars`);
+          showActions(true);
+          return;
+        }
+
+        const { name, args = {} } = fnPart.functionCall;
+        appendTrace(`Step ${step} Action`, `${name}(${JSON.stringify(args)})`);
+        const observation = AGENT_TOOLS[name]
+          ? AGENT_TOOLS[name](args)
+          : { error: `Unknown tool ${name}` };
+        appendTrace(`Step ${step} Observation`, JSON.stringify(observation));
+
+        contents.push({
+          role: 'user',
+          parts: [{ functionResponse: { name, response: { result: observation } } }]
+        });
+      }
+      throw new Error('Max ReAct steps reached without final output.');
+    } catch (err) {
+      appendTrace('Error', err.message);
+      showOutput('Agent Error: ' + err.message);
+      setStatus('error', 'error \u2014 ' + err.message);
+      showActions(true);
+    } finally {
+      isGenerating = false;
+      btnGenerate.disabled = textarea.value.length === 0 || isGenerating;
+    }
+  }
+
   // --- GENERATE ---
   function generate(){
     if (isGenerating) return;
@@ -774,8 +1007,14 @@ pqr2345 docs: update deployment runbook`
     }
     inlineError.textContent = '';
     lastInput = input;
+    const mode = document.querySelector('.tab.active').dataset.mode;
+    if (mode === 'react_agent') {
+      runReActAgent(input);
+      return;
+    }
+    if (reactTrace) reactTrace.classList.add('hidden');
     const systemPrompt = buildSystemPrompt();
-    callGemini(input, systemPrompt);
+    callGemini(input, systemPrompt, mode);
   }
 
   btnGenerate.addEventListener('click', generate);
@@ -783,20 +1022,30 @@ pqr2345 docs: update deployment runbook`
   // --- REGENERATE ---
   btnRegen.addEventListener('click', function(){
     if (isGenerating) return;
-    const input = textarea.value.trim();
+    const input = (textarea.value.trim() || lastInput);
     if (!input) {
       inlineError.textContent = 'input is empty';
       return;
     }
     inlineError.textContent = '';
     lastInput = input;
+    const mode = document.querySelector('.tab.active').dataset.mode;
+    if (mode === 'react_agent') {
+      runReActAgent(input);
+      return;
+    }
+    if (reactTrace) reactTrace.classList.add('hidden');
     const systemPrompt = buildSystemPrompt();
-    callGemini(input, systemPrompt);
+    callGemini(input, systemPrompt, mode);
   });
 
   // --- CLEAR ---
   btnClear.addEventListener('click', function(){
     if (abortController) abortController.abort();
+    if (reactTrace) {
+      reactTrace.innerHTML = '';
+      reactTrace.classList.add('hidden');
+    }
     showEmpty();
     showActions(false);
     setStatus('idle');
@@ -849,7 +1098,6 @@ pqr2345 docs: update deployment runbook`
   showActions(false);
   setStatus('idle');
   syncKeyDot();
-  if (!getApiKey()) showKeyModal();
 })();
 </script>
 </body>
