@@ -55,22 +55,33 @@ header{
   color:var(--text-muted);
   font-family:var(--font-mono);
   font-size:.6rem;
-  padding:3px 8px;
+  padding:4px 8px;
   cursor:pointer;
-  transition:color .15s,border-color .15s;
-  text-transform:uppercase;
-  letter-spacing:.5px;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  transition:color .15s,border-color .15s,background .15s;
 }
-.btn-key:hover{color:var(--accent);border-color:var(--accent)}
-.beta{
-  font-family:var(--font-mono);
-  font-size:0.6rem;
+.btn-key:hover{
   color:var(--accent);
-  border:1px solid var(--accent);
-  border-radius:4px;
-  padding:2px 6px;
-  letter-spacing:0.5px;
-  text-transform:uppercase;
+  border-color:var(--accent);
+  background:rgba(0,229,160,.06);
+}
+.btn-key-img{
+  width:16px;
+  height:16px;
+  object-fit:contain;
+  image-rendering:pixelated;
+  filter:invert(1) brightness(0.92);
+}
+.key-dot{
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:var(--text-muted);
+}
+.key-dot.ready{
+  background:var(--accent);
 }
 
 /* MAIN GRID */
@@ -383,7 +394,10 @@ textarea::placeholder{color:var(--text-muted)}
   <header>
     <div class="logo"><span class="accent">devlog</span><span class="dot">.ai</span></div>
     <div style="display:flex;align-items:center;gap:10px">
-      <button class="btn-key" onclick="showKeyModal()">&#9881; key</button>
+      <button class="btn-key" type="button" id="btnKeyHeader" onclick="showKeyModal()" title="Set Gemini API key">
+        <img src="assets/key-icon.png" alt="API key" class="btn-key-img">
+        <span class="key-dot" id="keyDot"></span>
+      </button>
       <span class="beta">beta</span>
     </div>
   </header>
@@ -481,6 +495,11 @@ function showKeyModal(){
 function hideKeyModal(){
   document.getElementById('modalOverlay').classList.add('hidden');
   document.getElementById('inputText').focus();
+}
+function syncKeyDot(){
+  const dot = document.getElementById('keyDot');
+  const hasKey = Boolean((localStorage.getItem('gemini_key') || '').trim());
+  if (dot) dot.classList.toggle('ready', hasKey);
 }
 (function(){
   // DOM refs
@@ -801,6 +820,7 @@ pqr2345 docs: update deployment runbook`
     if (!val.trim()) return;
     // trim whitespace — users often paste with trailing space
     localStorage.setItem('gemini_key', val.trim());
+    syncKeyDot();
     hideKeyModal();
   });
   modalInput.addEventListener('keydown', function(e){
@@ -828,6 +848,7 @@ pqr2345 docs: update deployment runbook`
   showEmpty();
   showActions(false);
   setStatus('idle');
+  syncKeyDot();
   if (!getApiKey()) showKeyModal();
 })();
 </script>
